@@ -1,0 +1,122 @@
+# -*- coding: utf-8 -*-
+"""
+Created on Tue Mar  4 11:06:38 2025
+
+@author: bgscsf
+"""
+
+import os
+import pandas as pd
+from PIL import Image
+import numpy as np
+import matplotlib.pyplot as plt
+import matplotlib.gridspec as gridspec
+import re
+from matplotlib import font_manager
+
+# File paths
+image_dir = r'W:\SciFac\CSF\CSF staff\OR\OR-Python\Core Logger\LineScans'
+geochem_data_path = r'W:\SciFac\CSF\CSF staff\OR\OR-Python\Core Logger\Geochemistry\Geochemistry.csv'
+output_dir = r'W:\SciFac\CSF\CSF staff\OR\OR-Python\Core Logger\Plots'
+
+# Read the geochemical data
+geochem_data = pd.read_csv(geochem_data_path)
+geochem_depths = geochem_data.iloc[:, 5]  # Depth column
+rh_values = geochem_data.iloc[:, 67]  # Rh column
+
+# Define datasets to analyze
+selected_columns = [21, 19, 25, 37]  # Example columns
+selected_legends = [geochem_data.columns[i] for i in selected_columns]
+Resolution = 200  # Pixels per cm
+
+# Get all .jpg files
+image_files = sorted([f for f in os.listdir(image_dir) if f.lower().endswith('.jpg')])
+if not image_files:
+    print("No JPG files found in the directory.")
+    exit()
+
+depth_pattern = re.compile(r'(\d{6})-(\d{6})')
+
+# Compute column-wise min/max values
+column_min_max = {}
+for col_index in selected_columns:
+    valid_values = geochem_data.iloc[:, col_index] / rh_values
+    column_min_max[col_index] = (valid_values.min(), valid_values.max())
+
+# Process images in batches
+batch_size = 5
+batches = [image_files[i:i + batch_size] for i in range(0, len(image_files), batch_size)]
+font_props = font_manager.FontProperties(weight='bold', size=22)
+
+for batch_idx, batch in enumerate(batches):
+    num_geochem = len(selected_columns)
+    fig = plt.figure(figsize=(16 * len(batch) + 4, 16))
+    gs = gridspec.GridSpec(num_geochem + 1, len(batch) + 1, width_ratios=[0.2] + [1] * len(batch))
+
+    # Depth Label
+    ax_depth_label = fig.add_subplot(gs[:, 0])
+    ax_depth_label.axis('off')
+    ax_depth_label.text(0.5, 0.5, 'Depth', ha='center', va='center', fontproperties=font_props, rotation=90)
+
+    for idx, image_file in enumerate(batch):
+        match = depth_pattern.search(image_file)
+        if not match:
+            print(f"Could not extract depth range from filename: {image_file}")
+            continue
+
+        start_depth_cm = int(match.group(1))
+        end_depth_cm = int(match.group(2)) if match.group(2) else None
+        image_path = os.path.join(image_dir, image_file)
+
+        # Read and process the image
+        image = Image.open(image_path).convert('L')
+        image_array = np.array(image)
+        if end_depth_cm is None:
+            end_depth_cm = (image_array.shape[0] / Resolution) + start_depth_cm
+
+        mask = (geochem_depths >= start_depth_cm) & (geochem_depths <= end_depth_cm)
+        restricted_depths = geochem_depths[mask]
+        restricted_rh_values = rh_values[mask]
+
+        # Process each geochemical dataset separately
+        for i, col_index in enumerate(selected_columns):
+            ax_scatter = fig.add_subplot(gs[i, idx + 1])
+            restricted_values = geochem_data.iloc[:, col_index][mask]
+            normalized_values = restricted_values / restricted_rh_values
+            min_val, max_val = column_min_max[col_index]
+
+            ax_scatter.plot(restricted_depths, normalized_values, color='C' + str(i), linewidth=2)
+            ax_scatter.scatter(restricted_depths, normalized_values, color='C' + str(i), s=30)
+            ax_scatter.set_xlim(start_depth_cm, end_depth_cm)
+            ax_scatter.set_ylim(min_val, max_val)
+            ax_scatter.grid(True)
+            if idx == 0:
+                ax_scatter.set_ylabel(f'{selected_legends[i]} / Rh', fontproperties=font_props)
+            else:
+                ax_scatter.set_yticklabels([])
+
+        # Core Image
+        ax_image = fig.add_subplot(gs[num_geochem, idx + 1])
+        ax_image.imshow(np.transpose(image_array), cmap='gray', origin='lower')
+        ax_image.axis('off')
+        ax_image.set_title(f'Core: {image_file}', fontproperties=font_props)
+
+        # **KEEP DOTS ON CORE IMAGE**
+        adjustment = 1600  # Adjust vertical position
+        top_y_position = adjustment
+        dot_x_positions = []
+        dot_y_positions = []
+
+        for i, depth in enumerate(restricted_depths):
+            if pd.notna(restricted_values.iloc[i]):
+                row_idx = int((depth - start_depth_cm) * Resolution)
+                dot_x_positions.append(row_idx)
+                dot_y_positions.append(top_y_position)
+
+        ax_image.scatter(dot_x_positions, dot_y_positions, color='red', s=15)  # **KEEP DOTS**
+
+    plt.subplots_adjust(wspace=0, hspace=0.1)
+    plot_filename = os.path.join(output_dir, f'Geochem_Split_Batch_{batch_idx + 1}.jpg')
+    plt.savefig(plot_filename, format='jpg', dpi=300, bbox_inches='tight')
+    print(f"Graph saved as {plot_filename}")
+    plt.show()
