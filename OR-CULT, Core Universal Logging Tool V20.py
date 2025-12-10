@@ -2,7 +2,7 @@
 """
 Created on Fri Oct 10 11:56:43 2025
 
-@author: CSF Owen Rathbone
+@author: BGSCSF Owen Rathbone
 """
 
 import os
@@ -967,3 +967,4 @@ if __name__ == "__main__":
     root = tk.Tk()
     app = GeochemPlotterApp(root)
     root.mainloop()
+
